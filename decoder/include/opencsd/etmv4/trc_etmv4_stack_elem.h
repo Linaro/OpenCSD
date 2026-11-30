@@ -245,7 +245,7 @@ protected:
 public:
     void setAtom(const ocsd_pkt_atom &atom) { m_atom = atom; };
 
-    const ocsd_atm_val commitOldest();
+    const ocsd_atm_val commitOldest(ocsd_atm_val &original);
     int cancelNewest(const int nCancel);
     void mispredictNewest();
     const bool isEmpty() const { return (m_atom.num == 0); };
@@ -258,12 +258,15 @@ inline TrcStackElemAtom::TrcStackElemAtom(const ocsd_etmv4_i_pkt_type root_pkt, 
     TrcStackElem(P0_ATOM, true, root_pkt,root_index)
 {
     m_atom.num = 0;
+    m_atom.original_En_bits = 0;
 }
 
 // commit oldest - get value and remove it from pattern
-inline const ocsd_atm_val TrcStackElemAtom::commitOldest()
+inline const ocsd_atm_val TrcStackElemAtom::commitOldest(ocsd_atm_val &original)
 {
     ocsd_atm_val val = (m_atom.En_bits & 0x1) ? ATOM_E : ATOM_N;
+    original = (m_atom.original_En_bits & 0x1) ? ATOM_E : ATOM_N;
+    m_atom.original_En_bits >>= 1;
     m_atom.num--;
     m_atom.En_bits >>= 1;
     return val;

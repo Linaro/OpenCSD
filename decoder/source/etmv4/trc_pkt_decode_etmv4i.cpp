@@ -936,7 +936,8 @@ ocsd_err_t TrcPktDecodeEtmV4I::commitElements()
                 {
                     while(!pAtomElem->isEmpty() && m_elem_res.P0_commit && !err)
                     {
-                        ocsd_atm_val atom = pAtomElem->commitOldest();
+                        ocsd_atm_val original_atom;
+                        ocsd_atm_val atom = pAtomElem->commitOldest(original_atom);
 
                         // check if prev atom was indirect branch - may need address from return stack
                         if ((err = returnStackPop()) != OCSD_OK)
@@ -947,7 +948,7 @@ ocsd_err_t TrcPktDecodeEtmV4I::commitElements()
                         // allow for insufficient program image and waiting for address at sync point.
                         if (!m_need_ctxt && !needP0Addr())
                         {
-                            if ((err = processAtom(atom)) != OCSD_OK)
+                            if ((err = processAtom(atom, original_atom)) != OCSD_OK)
                                 break;
                         }
                         if (m_elem_res.P0_commit)
@@ -1467,7 +1468,7 @@ void TrcPktDecodeEtmV4I::setElemTraceRangeInstr(OcsdTraceElement &elemIn, const 
         instr.isa = instr.next_isa;
 }
 
-ocsd_err_t TrcPktDecodeEtmV4I::processAtom(const ocsd_atm_val atom)
+ocsd_err_t TrcPktDecodeEtmV4I::processAtom(const ocsd_atm_val atom, const ocsd_atm_val original_atom)
 {
     m_pending_addr_is_valid = false;
     ocsd_err_t err;
@@ -1512,8 +1513,6 @@ ocsd_err_t TrcPktDecodeEtmV4I::processAtom(const ocsd_atm_val atom)
             if (atom == ATOM_E)
             {
                 m_instr_info.instr_addr = m_instr_info.branch_addr;
-                if (m_instr_info.is_link)
-                    m_return_stack.push(nextAddr, m_instr_info.isa);
                 clearThumbITBlockConditions(); // took branch, clear IT block
 
             }
@@ -1537,8 +1536,6 @@ ocsd_err_t TrcPktDecodeEtmV4I::processAtom(const ocsd_atm_val atom)
             if (atom == ATOM_E)
             {
                 setNeedP0Addr(); // indirect branch taken - need new address - element or return stack.
-                if (m_instr_info.is_link)
-                    m_return_stack.push(nextAddr,m_instr_info.isa);
 
                 clearThumbITBlockConditions(); // took branch, clear IT block
 
@@ -1558,6 +1555,13 @@ ocsd_err_t TrcPktDecodeEtmV4I::processAtom(const ocsd_atm_val atom)
             }
             break;
         }
+        // Stack pushes use the original prediction, even if misprediction changes
+        // the branch outcome. Flow and indirect target handling use the final atom.
+        if (((m_instr_info.type == OCSD_INSTR_BR) ||
+             (m_instr_info.type == OCSD_INSTR_BR_INDIRECT)) &&
+            m_instr_info.is_link && (original_atom == ATOM_E))
+            m_return_stack.push(nextAddr, m_instr_info.isa);
+
         setElemTraceRange(outElem(), addr_range, (atom == ATOM_E), pElem->getRootIndex());
 
         // check for discontinuity in address ranges where incorrect memory images supplied to decoder.

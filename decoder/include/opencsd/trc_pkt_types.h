@@ -89,6 +89,7 @@ typedef struct _ocsd_pkt_atom
       */
     uint32_t En_bits;
     uint8_t num;                /**< number of atoms represented */
+    uint32_t original_En_bits;  /**< ETMv4/ETE predictions before misprediction correction */
 } ocsd_pkt_atom;
 
 /** Isync Reason - common to PTM and ETMv3 **/
