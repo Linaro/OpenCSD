@@ -340,6 +340,7 @@ inline void EtmV4ITrcPacket::setAtomPacket(const ocsd_pkt_atm_type type, const u
     }
     else
         atom.En_bits = En_bits;
+    atom.original_En_bits = atom.En_bits;
     atom.num = num;    
 }
 

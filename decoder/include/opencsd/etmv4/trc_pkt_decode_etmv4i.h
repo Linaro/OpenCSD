@@ -86,7 +86,7 @@ protected:
     void updateContext(TrcStackElemCtxt* pCtxtElem, OcsdTraceElement& elem);
 
     // process atom will create instruction trace, or no memory access trace output elements. 
-    ocsd_err_t processAtom(const ocsd_atm_val atom);
+    ocsd_err_t processAtom(const ocsd_atm_val atom, const ocsd_atm_val original_atom);
 
     // process an exception element - output instruction trace + exception generic type.
     ocsd_err_t processException();
