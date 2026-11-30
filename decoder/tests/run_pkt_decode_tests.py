@@ -17,7 +17,7 @@ import shutil
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -134,6 +134,7 @@ class TestFailure(RuntimeError):
 class CompareResultsSummary:
     diff_counts_by_test: dict[str, int]
     issue_count: int
+    missing_files: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -431,9 +432,12 @@ def compare_results(
     diff_only: bool,
 ) -> CompareResultsSummary:
     diff_counts_by_test: dict[str, int] = {}
+    missing_files: set[str] = set()
     issue_count = 0
 
     for suite_name in selected_suites:
+        if suite_name == "standalone":
+            continue
         suite = SUITES[suite_name]
         resolution = resolve_compare_dirs(
             tests_dir,
@@ -472,7 +476,7 @@ def compare_results(
 
             if not baseline_file.is_file():
                 suite_differences += 1
-                diff_counts_by_test[summary_name] = diff_counts_by_test.get(summary_name, 0) + 1
+                missing_files.add(summary_name)
                 print(
                     "  Missing comparison file for "
                     f"{relative_path}: {relative_display_path(tests_dir, baseline_file)}"
@@ -525,18 +529,65 @@ def compare_results(
         if suite_differences == 0:
             print("  No filtered differences found.")
 
-    return CompareResultsSummary(diff_counts_by_test=diff_counts_by_test, issue_count=issue_count)
+    return CompareResultsSummary(
+        diff_counts_by_test=diff_counts_by_test, issue_count=issue_count, missing_files=missing_files
+    )
+
+
+def standalone_scripts() -> list[Path]:
+    return sorted((Path(__file__).resolve().parent / "standalone_regression_scripts").glob("*.py"))
+
+
+def run_standalone_suite(tests_dir: Path, bin_dir: Path | None,
+                         selected_test: str | None, memacc_req_trace: bool) -> tuple[int, int]:
+    results = tests_dir / "standalone_regression_scripts" / "results"
+    results.mkdir(exist_ok=True)
+    env = base_env(bin_dir, memacc_req_trace)
+    env.pop("PYTHONOPTIMIZE", None)  # Regression assertions must remain enabled.
+    executable = shutil.which(program_path("trc_pkt_lister", bin_dir), path=env.get("PATH"))
+    if executable is None:
+        raise TestFailure("Could not locate trc_pkt_lister for standalone regressions.")
+    passed = failed = 0
+    for script in standalone_scripts():
+        if selected_test and script.stem != Path(selected_test).stem:
+            continue
+        log = results / script.with_suffix(".ppl").name
+        # Each script writes its decoder log here; append captured console output afterwards.
+        log.write_text("", encoding="utf-8")
+        try:
+            completed = subprocess.run(
+                [sys.executable, str(script), executable], cwd=tests_dir, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            )
+            success = completed.returncode == 0
+            output = completed.stdout
+        except OSError as exc:
+            success = False
+            output = str(exc)
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write("\nStandalone script output:\n" + output)
+        passed += int(success)
+        failed += int(not success)
+        print(f"  {script.name}: {'PASS' if success else 'FAIL'}")
+    return passed, failed
 
 
 def list_available_tests(selected_suites: Sequence[str]) -> None:
     for suite_name in selected_suites:
         print(f"{suite_name} suite tests:")
-        test_names = STANDARD_DECODE_TESTS if suite_name == "standard" else ETE_DECODE_TESTS
+        test_names = ([p.stem for p in standalone_scripts()] if suite_name == "standalone"
+                      else STANDARD_DECODE_TESTS if suite_name == "standard" else ETE_DECODE_TESTS)
         for test_name in test_names:
             print(f"  {test_name}")
 
 
 def resolve_selected_suite(test_name: str, requested_suite: str | None) -> str:
+    if requested_suite == "standalone":
+        if Path(test_name).stem not in {p.stem for p in standalone_scripts()}:
+            raise ValueError(f"Unknown standalone regression script: {test_name}")
+        return "standalone"
+    if requested_suite is None and test_name.endswith(".py"):
+        return resolve_selected_suite(test_name, "standalone")
     in_standard = test_name in STANDARD_DECODE_TESTS
     in_ete = test_name in ETE_DECODE_TESTS
 
@@ -934,8 +985,8 @@ def parse_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     )
     parser.add_argument(
         "--suite",
-        choices=("standard", "ete"),
-        help="Run only the selected suite. Defaults to running both suites.",
+        choices=("standard", "ete", "standalone"),
+        help="Run only the selected suite. Defaults to running all three suites.",
     )
     parser.add_argument(
         "--use-installed",
@@ -1033,7 +1084,11 @@ def main(argv: Sequence[str]) -> int:
     results_suffix = None if args.diff_only else (args.results_suffix or default_results_suffix())
     diff_requested = args.diff_only or args.diff_previous or bool(diff_results_suffixes)
     selected_suite = args.suite
-    selected_suites = ("standard", "ete") if selected_suite is None else (selected_suite,)
+    if args.diff_only and selected_suite == "standalone":
+        print("Standalone regressions report PASS/FAIL when run; diff-only is for snapshot results.",
+              file=sys.stderr)
+        return 2
+    selected_suites = ("standard", "ete", "standalone") if selected_suite is None else (selected_suite,)
 
     if args.list_tests:
         list_available_tests(selected_suites)
@@ -1062,7 +1117,7 @@ def main(argv: Sequence[str]) -> int:
     else:
         print("Running diff-only comparison on existing results directories.")
 
-    selected_suites = ("standard", "ete") if selected_suite is None else (selected_suite,)
+    selected_suites = ("standard", "ete", "standalone") if selected_suite is None else (selected_suite,)
     print(f"Selected suites: {', '.join(selected_suites)}")
     if args.test:
         print(f"Selected test: {args.test}")
@@ -1088,6 +1143,8 @@ def main(argv: Sequence[str]) -> int:
     if args.memacc_req_trace:
         print("Environment override: OPENCSD_MEMACC_REQ_TRACE=1")
     for suite_name in selected_suites:
+        if suite_name == "standalone":
+            continue
         suite = SUITES[suite_name]
         if results_suffix is not None:
             print(f"Results dir for {suite_name}: {suite_output_dir(tests_dir, suite, results_suffix)}")
@@ -1110,6 +1167,7 @@ def main(argv: Sequence[str]) -> int:
     if args.list_only:
         return 0
 
+    standalone_passed = standalone_failed = 0
     failures: list[str] = []
 
     if not args.diff_only:
@@ -1125,6 +1183,10 @@ def main(argv: Sequence[str]) -> int:
                         lister_args,
                         args.memacc_req_trace,
                         failures,
+                    )
+                elif suite_name == "standalone":
+                    standalone_passed, standalone_failed = run_standalone_suite(
+                        tests_dir, bin_dir, args.test, args.memacc_req_trace
                     )
                 else:
                     run_ete_suite(
@@ -1154,11 +1216,16 @@ def main(argv: Sequence[str]) -> int:
             args.diff_only,
         )
 
+    if not args.diff_only and "standalone" in selected_suites:
+        print("\nResults comparison summary:")
+        print(f"  Standalone regressions: {standalone_passed} passes, {standalone_failed} fails")
+
     if failures:
         print("\nFailures:")
         for failure in failures:
             print(f"  {failure}")
-    if comparison_summary.diff_counts_by_test or comparison_summary.issue_count:
+    if (comparison_summary.diff_counts_by_test or comparison_summary.missing_files
+            or comparison_summary.issue_count):
         print("\nResult comparison issues:")
         if comparison_summary.diff_counts_by_test:
             for test_name, diff_count in sorted(comparison_summary.diff_counts_by_test.items()):
@@ -1166,9 +1233,12 @@ def main(argv: Sequence[str]) -> int:
                     print(f"  {test_name}: {diff_count} difference")
                 else:
                     print(f"  {test_name}: {diff_count} differences")
+        for test_name in sorted(comparison_summary.missing_files):
+            print(f"  {test_name}: missing file")
         if comparison_summary.issue_count:
             print(f"  Comparison setup issues: {comparison_summary.issue_count}")
-    if failures or comparison_summary.diff_counts_by_test or comparison_summary.issue_count:
+    if (failures or standalone_failed or comparison_summary.diff_counts_by_test or comparison_summary.missing_files
+            or comparison_summary.issue_count):
         return 1
 
     print("\nAll requested packet decode tests completed successfully.")
