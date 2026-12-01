@@ -1089,7 +1089,6 @@ ocsd_err_t TrcPktDecodeEtmV4I::commitElemOnEOT()
             // clear stack and stop
         case P0_UNKNOWN:
         case P0_ATOM:
-        case P0_TRC_ON:
         case P0_EXCEP:
         case P0_EXCEP_RET:
         case P0_OVERFLOW:
@@ -1099,6 +1098,7 @@ ocsd_err_t TrcPktDecodeEtmV4I::commitElemOnEOT()
             break;
 
             //skip
+        case P0_TRC_ON:
         case P0_ADDR:
         case P0_CTXT:
             break;
