@@ -136,10 +136,10 @@ private:
     EtmV4ITrcPacket m_buffer_active_packet;
     size_t m_packet_buffer_limit;
     bool m_context_ts_enabled;
-    bool m_context_ts_buffering;
+    enum PacketBufferState { CTX_TS_NOT_BUFFERING, CTX_TS_BUFFERING, CTX_TS_DRAINING };
+    PacketBufferState m_packet_buffer_state;
     bool m_buffer_wait;
-    ocsd_datapath_op_t m_buffer_pending_op;
-    ocsd_trc_index_t m_buffer_pending_index;
+    bool m_buffer_eot_pending;
     ocsd_datapath_resp_t drainPacketBuffer();
     void SetInstrInfoInAddrISA(const ocsd_vaddr_t addr_val, const uint8_t isa);
     const ocsd_isa calcISA(const bool SF, const uint8_t IS) const

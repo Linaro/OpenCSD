@@ -327,22 +327,28 @@ instruction decoding through the range to identify them.
 
 - `ETM4_OPFLG_PKTDEC_CONTEXT_TS` : 
 
-For ETMv4 / ETE, creates an additional copy the first timestamp following a context (including an address/context packet) immediately after that context,
-using bounded packet lookahead. 
+For ETMv4 / ETE, creates an additional copy the first "timestamp packet" following a "context packet" (including an address/context packet)
+using bounded packet lookahead buffering. "Trace On" packets, marking restart after a discontinuity also result in a copied timestamp.
+
+The copied timestamp will appear before the initial "context" packet, or after the "trace on" packet.
 
 This option is disabled by default and only buffers packets when timestamps are enabled in the trace configuration (`TRCCONFIGR.TS`). 
-Original packet remains in seqence to be used as normal. 
+The original packet remains in seqence to be used as normal. 
 
-This option is designed for clients such as 'perf', which require both a timestamp and context to locate the correct traced program images.
+This option is designed for clients such as `perf`', which require both a timestamp and context to locate the correct traced program images.
 In normal trace timestamps are not guaranteed to appear immediately after the context switch so this allows for an approximation to allow better
 decode. 
 
-The default lookahead is 100 packets following the context, including the timestamp packet.
+The default buffer limit is 100 input packets, including the triggering context or Trace On packet.
 Set the **environment variable** `OPENCSD_CONTEXT_TS_BUFFER_SIZE` before creating the decoder to select a decimal limit from
 10 to 5000 packets; invalid values use the default.  Only the context starting a buffered batch
-receives a timestamp copy; later contexts in the batch do not restart lookahead. The batch is released
-when a timestamp arrives or the limit is reached. End of trace releases unmatched packets, flush drains
-pending packets before flushing the decoder, and reset discards pending packets.
+receives a timestamp copy; later contexts in the batch do not restart lookahead. 
+
+The buffer is drained when a timestamp arrives and has been copied, the buffer size limit is reached, 
+or an `OCSD_OP_EOT` operation is sent to the decoder. If the draining process results in a `WAIT` response, 
+then `OCSD_OP_FLUSH` is used to continue as per normal operation. Note that `WAIT` can be seen after an `OCSD_OP_EOT` 
+operation, so clients using this feature must provide flush operations after the EOT if needed. The buffer drain
+operation delays forwarding the EOT operation to the decoder till the buffer is empty.
 
 Copied timestamp elements have `timestamp_out_of_order = 1`, with no cycle count value and the trace index of the
 preceding context. The original timestamp remains in place with its original index and cycle count and

@@ -279,10 +279,9 @@ void TrcPktDecodeEtmV4I::initDecoder()
 {
     m_packet_buffer_limit = 100;
     m_context_ts_enabled = false;
-    m_context_ts_buffering = false;
+    m_packet_buffer_state = CTX_TS_NOT_BUFFERING;
     m_buffer_wait = false;
-    m_buffer_pending_op = OCSD_OP_DATA;
-    m_buffer_pending_index = 0;
+    m_buffer_eot_pending = false;
     const char *buffer_size = getenv("OPENCSD_CONTEXT_TS_BUFFER_SIZE");
     if (buffer_size && *buffer_size >= '0' && *buffer_size <= '9')
     {
@@ -2331,128 +2330,142 @@ ocsd_datapath_resp_t TrcPktDecodeEtmV4I::PacketDataIn(
     const EtmV4ITrcPacket *packet)
 {
     typedef TrcPktDecodeBase<EtmV4ITrcPacket, EtmV4Config> Base;
-    ocsd_etmv4_i_pkt_type type;
-    ocsd_datapath_resp_t resp = OCSD_RESP_CONT;
-
-    // not buffering - simply pass throug
     if (!m_context_ts_enabled)
         return Base::PacketDataIn(op, index, packet);
 
     if (op == OCSD_OP_RESET)
     {
         m_packet_buffer.clear();
-        m_context_ts_buffering = false;
+        m_packet_buffer_state = CTX_TS_NOT_BUFFERING;
         m_buffer_wait = false;
-        m_buffer_pending_op = OCSD_OP_DATA;
+        m_buffer_eot_pending = false;
         return Base::PacketDataIn(op, index, packet);
     }
+    if (op == OCSD_OP_DATA && !packet)
+        return OCSD_RESP_FATAL_INVALID_PARAM;
 
-    if (op == OCSD_OP_DATA)
+    switch (m_packet_buffer_state)
     {
-        if (!packet)
-            return OCSD_RESP_FATAL_INVALID_PARAM;
-        
-        type = packet->getType();
-
-        // check for context packet to begin buffering
-        if (!m_context_ts_buffering && m_packet_buffer.empty())
+    case CTX_TS_NOT_BUFFERING:
+        if (op != OCSD_OP_DATA)
+            return Base::PacketDataIn(op, index, packet);
+        switch (packet->getType())
         {
-            switch (type)
-            {
-            case ETM4_PKT_I_CTXT:
-            case ETM4_PKT_I_ADDR_CTXT_L_32IS0:
-            case ETM4_PKT_I_ADDR_CTXT_L_32IS1:
-            case ETM4_PKT_I_ADDR_CTXT_L_64IS0:
-            case ETM4_PKT_I_ADDR_CTXT_L_64IS1:
-                m_context_ts_buffering = true;
-                break;
-            default:
-                resp = Base::PacketDataIn(op, index, packet);
-                m_buffer_wait = OCSD_DATA_RESP_IS_WAIT(resp);
-                return resp;
-            }
+        case ETM4_PKT_I_TRACE_ON:
+        case ETM4_PKT_I_CTXT:
+        case ETM4_PKT_I_ADDR_CTXT_L_32IS0:
+        case ETM4_PKT_I_ADDR_CTXT_L_32IS1:
+        case ETM4_PKT_I_ADDR_CTXT_L_64IS0:
+        case ETM4_PKT_I_ADDR_CTXT_L_64IS1:
+            m_packet_buffer_state = CTX_TS_BUFFERING;
+            m_buffer_wait = false;
+            break;
+        default:
+            return Base::PacketDataIn(op, index, packet);
         }
+        // Fall through: save the triggering packet as part of the buffer.
+    case CTX_TS_BUFFERING:
+        // Lookahead needs more input, not downstream progress. In particular,
+        // another trace decoder's WAIT must not flush this buffer. Base cannot have
+        // data to be flushed as it is buffered here.
+        if (op == OCSD_OP_FLUSH)
+            return OCSD_RESP_CONT;
 
-        // buffer packet 
-        m_packet_buffer.push_back(BufferedPacket(*packet, index));
-
-        // check for stop buffering condition
-        if (m_context_ts_buffering)
+        // End of trace - nothing else will arrive - start draining
+        if (op == OCSD_OP_EOT)
         {
-            // hit a timestamp packet, copy to just after context packet that began buffer.
-            if (type == ETM4_PKT_I_TIMESTAMP)
+            m_buffer_eot_pending = true;
+            m_packet_buffer_state = CTX_TS_DRAINING;
+        }
+        else if (op == OCSD_OP_DATA)
+        {
+            // buffer a packet
+            m_packet_buffer.push_back(BufferedPacket(*packet, index));
+
+            // check for timestamp 
+            if (packet->getType() == ETM4_PKT_I_TIMESTAMP)
             {
                 BufferedPacket copy(*packet, m_packet_buffer.front().index);
-
-                // Mark as an out of order timestamp, clear associated cycle count. 
-                // Out of order timestamps are forceably flushed to the client alongside
-                // the context elements, so copy even if it appears directly after the
-                // context anyway
                 copy.packet.pkt_valid.bits.timestamp_copied = 1;
                 copy.packet.cycle_count = 0;
                 copy.packet.pkt_valid.bits.cc_valid = 0;
-                m_packet_buffer.insert(m_packet_buffer.begin() + 1, copy);
-                m_context_ts_buffering = false;
+
+                // Place the copy before context, but after a leading Trace On.
+                const bool after_first =
+                    m_packet_buffer.front().packet.getType() == ETM4_PKT_I_TRACE_ON;
+                m_packet_buffer.insert(m_packet_buffer.begin() + (after_first ? 1 : 0), copy);
+                m_packet_buffer_state = CTX_TS_DRAINING;
             }
-            // hit the set buffer limit - abandon buffering
-            else if (m_packet_buffer.size() > m_packet_buffer_limit)
-                m_context_ts_buffering = false;
-            // otherwise continue 
+            // and buffer limit
+            else if (m_packet_buffer.size() >= m_packet_buffer_limit)
+                m_packet_buffer_state = CTX_TS_DRAINING;
             else
                 return OCSD_RESP_CONT;
         }
-    }
-    else if (op == OCSD_OP_FLUSH || op == OCSD_OP_EOT)
-    {
-        m_context_ts_buffering = false;
+        else
+            return OCSD_RESP_FATAL_INVALID_OP;
+        break;
 
-        // Preserve EOT when the caller uses FLUSH to resume a stalled drain.
-        if (m_buffer_pending_op == OCSD_OP_DATA || op == OCSD_OP_EOT)
+    case CTX_TS_DRAINING:
+        // if we get here then the last attempt to drain the packet buffer resulted in WAIT
+        // After WAIT, the caller must resume with FLUSH before supplying data.
+        if (op == OCSD_OP_EOT)
         {
-            m_buffer_pending_op = op;
-            m_buffer_pending_index = index;
+            m_buffer_eot_pending = true;
         }
-        if (m_buffer_wait)
-        {
-            resp = Base::PacketDataIn(OCSD_OP_FLUSH, index, 0);
-            m_buffer_wait = OCSD_DATA_RESP_IS_WAIT(resp);
-            if (!OCSD_DATA_RESP_IS_CONT(resp))
-                return resp;
-        }
+        else if (op != OCSD_OP_FLUSH)
+            return OCSD_RESP_FATAL_INVALID_OP;
+        break;
     }
-    else
-        return Base::PacketDataIn(op, index, packet);
-    
-    // buffering has been stopped - need to drain the buffered packets.
-    resp = drainPacketBuffer();
-
-    // handle case where pended op for stalled buffer drain - normally by WAIT
-    if (OCSD_DATA_RESP_IS_CONT(resp) && m_buffer_pending_op != OCSD_OP_DATA)
-    {
-        const ocsd_datapath_op_t pending_op = m_buffer_pending_op;
-        m_buffer_pending_op = OCSD_OP_DATA;
-        resp = Base::PacketDataIn(pending_op, m_buffer_pending_index, 0);
-        m_buffer_wait = OCSD_DATA_RESP_IS_WAIT(resp);
-    }
-    return resp;
+    // if we get here then we have just entered CTX_TS_DRAINING state
+    return drainPacketBuffer();
 }
 
 ocsd_datapath_resp_t TrcPktDecodeEtmV4I::drainPacketBuffer()
 {
+    typedef TrcPktDecodeBase<EtmV4ITrcPacket, EtmV4Config> Base;
     ocsd_datapath_resp_t resp = OCSD_RESP_CONT;
 
-    while (!m_packet_buffer.empty())
+    // last response while draining was WAIT - try to flush to continue
+    if (m_buffer_wait)
     {
-        m_buffer_active_packet = m_packet_buffer.front().packet;
-        const ocsd_trc_index_t index = m_packet_buffer.front().index;
-        m_packet_buffer.pop_front();
-        resp = TrcPktDecodeBase<EtmV4ITrcPacket, EtmV4Config>::PacketDataIn(
-            OCSD_OP_DATA, index, &m_buffer_active_packet);
+        resp = Base::PacketDataIn(OCSD_OP_FLUSH, 0, 0);
         m_buffer_wait = OCSD_DATA_RESP_IS_WAIT(resp);
         if (!OCSD_DATA_RESP_IS_CONT(resp))
             return resp;
     }
-    return OCSD_RESP_CONT;
+
+    // loop to clear out the buffer
+    while (!m_packet_buffer.empty())
+    {
+        // get the first packet in the buffer and send it
+        m_buffer_active_packet = m_packet_buffer.front().packet;
+        const ocsd_trc_index_t packet_index = m_packet_buffer.front().index;
+        m_packet_buffer.pop_front();
+        const ocsd_datapath_resp_t next_resp =
+            Base::PacketDataIn(OCSD_OP_DATA, packet_index, &m_buffer_active_packet);
+
+        // check for a WAIT response - exit if found 
+        m_buffer_wait = OCSD_DATA_RESP_IS_WAIT(next_resp);
+        if (!OCSD_DATA_RESP_IS_CONT(next_resp))
+            return next_resp;
+        if (next_resp > resp)
+            resp = next_resp;
+    }
+
+    // buffer empty 
+    m_packet_buffer_state = CTX_TS_NOT_BUFFERING;
+
+    // draining after an EOT request - finally send the EOT 
+    if (m_buffer_eot_pending)
+    {
+        m_buffer_eot_pending = false;
+        const ocsd_datapath_resp_t next_resp =
+            Base::PacketDataIn(OCSD_OP_EOT, 0, 0);
+        if (next_resp > resp)
+            resp = next_resp;
+    }
+    return resp;
 }
 
 /* End of File trc_pkt_decode_etmv4i.cpp */
