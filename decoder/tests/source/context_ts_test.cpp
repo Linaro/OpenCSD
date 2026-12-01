@@ -1,4 +1,5 @@
 // Focused tests for the ETMv4 packet-input lookahead stage.
+// Generated using Codex
 #include <cstdlib>
 #include <iostream>
 #include <vector>
@@ -38,6 +39,7 @@ protected:
 };
 static ocsd_datapath_resp_t send(Probe &p, ocsd_etmv4_i_pkt_type type, unsigned index) {
     EtmV4ITrcPacket packet;
+    packet.initStartState();
     packet.setType(type);
     if (type == ETM4_PKT_I_TIMESTAMP) { packet.setTS(1234, 64); packet.setCycleCount(42); }
     return p.PacketDataIn(OCSD_OP_DATA, index, &packet);
@@ -49,33 +51,54 @@ public:
         const OcsdTraceElement &elem) { elements.push_back(elem); return OCSD_RESP_CONT; }
 };
 int main() {
+    std::cout << "context_ts_test: Testing Timestamp buffering and copy reorder option\n";
 #ifdef _WIN32
     _putenv_s("OPENCSD_CONTEXT_TS_BUFFER_SIZE", "");
 #else
     unsetenv("OPENCSD_CONTEXT_TS_BUFFER_SIZE");
 #endif
-    Probe p;
-    send(p, ETM4_PKT_I_CTXT, 0);
-    send(p, ETM4_PKT_I_EVENT, 1);
-    CHECK(p.packets.empty());
-    p.wait = true;
-    CHECK(send(p, ETM4_PKT_I_TIMESTAMP, 2) == OCSD_RESP_WAIT);
-    CHECK(p.PacketDataIn(OCSD_OP_FLUSH, 0, 0) == OCSD_RESP_CONT);
-    CHECK(p.packets.size() == 4);
-    CHECK(p.packets[1].getType() == ETM4_PKT_I_TIMESTAMP);
-    CHECK(p.packets[1].getTS() == 1234 && p.packets[1].getCC() == 0);
-    CHECK(!p.packets[1].pkt_valid.bits.cc_valid);
-    CHECK(p.packets[1].pkt_valid.bits.timestamp_copied);
-    CHECK(!p.packets[3].pkt_valid.bits.timestamp_copied);
-    EtmV4ITrcPacket reused = p.packets[1];
-    reused.initNextPacket();
-    CHECK(!reused.pkt_valid.bits.timestamp_copied);
-    CHECK(p.packets[3].getCC() == 42 && p.indexes[1] == 0 && p.indexes[3] == 2);
+    const ocsd_etmv4_i_pkt_type triggers[] = { ETM4_PKT_I_CTXT, ETM4_PKT_I_TRACE_ON };
+    const ocsd_etmv4_i_pkt_type context_triggers[] = {
+        ETM4_PKT_I_CTXT, ETM4_PKT_I_ADDR_CTXT_L_32IS0,
+        ETM4_PKT_I_ADDR_CTXT_L_32IS1, ETM4_PKT_I_ADDR_CTXT_L_64IS0,
+        ETM4_PKT_I_ADDR_CTXT_L_64IS1, ETM4_PKT_I_TRACE_ON
+    };
+    for (unsigned trigger = 0; trigger < sizeof(context_triggers) / sizeof(context_triggers[0]); ++trigger) {
+        for (size_t wait_at = 1; wait_at <= 2; ++wait_at) {
+            Probe p;
+            const ocsd_etmv4_i_pkt_type type = context_triggers[trigger];
+            const size_t copy_at = type == ETM4_PKT_I_TRACE_ON ? 1 : 0;
+            const size_t trigger_at = type == ETM4_PKT_I_TRACE_ON ? 0 : 1;
+            send(p, type, 0);
+            send(p, ETM4_PKT_I_EVENT, 1);
+            CHECK(p.packets.empty());
+            // Exercise WAIT on both the copied timestamp and its trigger packet.
+            p.wait_at = wait_at;
+            CHECK(send(p, ETM4_PKT_I_TIMESTAMP, 2) == OCSD_RESP_WAIT);
+            CHECK(p.packets.size() == wait_at);
+            CHECK(p.PacketDataIn(OCSD_OP_FLUSH, 0, 0) == OCSD_RESP_CONT);
+            CHECK(p.packets.size() == 4);
+            CHECK(p.packets[trigger_at].getType() == type);
+            CHECK(p.packets[copy_at].getType() == ETM4_PKT_I_TIMESTAMP);
+            CHECK(p.packets[2].getType() == ETM4_PKT_I_EVENT);
+            CHECK(p.packets[3].getType() == ETM4_PKT_I_TIMESTAMP);
+            CHECK(p.packets[copy_at].getTS() == 1234 && p.packets[copy_at].getCC() == 0);
+            CHECK(!p.packets[copy_at].pkt_valid.bits.cc_valid);
+            CHECK(p.packets[copy_at].pkt_valid.bits.timestamp_copied);
+            CHECK(!p.packets[3].pkt_valid.bits.timestamp_copied);
+            EtmV4ITrcPacket reused = p.packets[copy_at];
+            reused.initNextPacket();
+            CHECK(!reused.pkt_valid.bits.timestamp_copied);
+            CHECK(p.packets[3].getCC() == 42 && p.indexes[copy_at] == 0 && p.indexes[3] == 2);
+            CHECK(p.indexes[trigger_at] == 0 && p.indexes[2] == 1);
+        }
+    }
     Probe copy_wait;
-    copy_wait.wait_at = 2;
+    copy_wait.wait_at = 1;
     send(copy_wait, ETM4_PKT_I_CTXT, 0);
     CHECK(send(copy_wait, ETM4_PKT_I_TIMESTAMP, 1) == OCSD_RESP_WAIT);
-    CHECK(copy_wait.packets.size() == 2);
+    CHECK(copy_wait.packets.size() == 1);
+    CHECK(copy_wait.packets[0].pkt_valid.bits.timestamp_copied);
     CHECK(copy_wait.PacketDataIn(OCSD_OP_FLUSH, 0, 0) == OCSD_RESP_CONT);
     CHECK(copy_wait.packets.size() == 3);
     send(copy_wait, ETM4_PKT_I_EVENT, 2);
@@ -89,7 +112,9 @@ int main() {
     for (unsigned i = 1; i < 100; ++i) send(boundary, ETM4_PKT_I_EVENT, i);
     CHECK(boundary.packets.empty());
     send(boundary, ETM4_PKT_I_TIMESTAMP, 100);
-    CHECK(boundary.packets.size() == 102 && boundary.packets[1].getTS() == 1234);
+    CHECK(boundary.packets.size() == 102 && boundary.packets[0].getTS() == 1234);
+    CHECK(boundary.packets[0].pkt_valid.bits.timestamp_copied);
+    CHECK(boundary.packets[1].getType() == ETM4_PKT_I_CTXT);
     Probe beyond;
     send(beyond, ETM4_PKT_I_CTXT, 0);
     for (unsigned i = 1; i <= 100; ++i) send(beyond, ETM4_PKT_I_EVENT, i);
@@ -100,6 +125,24 @@ int main() {
     send(multiple, ETM4_PKT_I_ADDR_CTXT_L_64IS0, 1);
     send(multiple, ETM4_PKT_I_TIMESTAMP, 2);
     CHECK(multiple.packets.size() == 4 && multiple.indexes[2] == 1);
+    CHECK(multiple.packets[0].getType() == ETM4_PKT_I_TIMESTAMP);
+    CHECK(multiple.packets[0].pkt_valid.bits.timestamp_copied);
+    CHECK(multiple.packets[1].getType() == ETM4_PKT_I_CTXT);
+    CHECK(multiple.packets[2].getType() == ETM4_PKT_I_ADDR_CTXT_L_64IS0);
+    CHECK(multiple.packets[3].getType() == ETM4_PKT_I_TIMESTAMP);
+    CHECK(!multiple.packets[3].pkt_valid.bits.timestamp_copied);
+    Probe trace_on_context;
+    send(trace_on_context, ETM4_PKT_I_TRACE_ON, 0);
+    send(trace_on_context, ETM4_PKT_I_CTXT, 1);
+    CHECK(trace_on_context.packets.empty());
+    send(trace_on_context, ETM4_PKT_I_TIMESTAMP, 2);
+    CHECK(trace_on_context.packets.size() == 4);
+    CHECK(trace_on_context.packets[0].getType() == ETM4_PKT_I_TRACE_ON);
+    CHECK(trace_on_context.packets[1].getType() == ETM4_PKT_I_TIMESTAMP);
+    CHECK(trace_on_context.packets[1].pkt_valid.bits.timestamp_copied);
+    CHECK(trace_on_context.packets[2].getType() == ETM4_PKT_I_CTXT);
+    CHECK(trace_on_context.packets[3].getType() == ETM4_PKT_I_TIMESTAMP);
+    CHECK(!trace_on_context.packets[3].pkt_valid.bits.timestamp_copied);
     Probe batch;
     send(batch, ETM4_PKT_I_EVENT, 0);
     CHECK(batch.packets.size() == 1);
@@ -173,42 +216,46 @@ int main() {
 #else
     setenv("OPENCSD_CONTEXT_TS_BUFFER_SIZE", "10", 1);
 #endif
-    Sink sink;
-    TrcPktDecodeEtmV4I actual;
-    actual.setComponentOpMode(ETM4_OPFLG_PKTDEC_CONTEXT_TS);
-    actual.setUsesMemAccess(false);
-    actual.setUsesIDecode(false);
-    actual.getTraceElemOutAttachPt()->attach(&sink);
-    EtmV4Config config;
-    ocsd_etmv4_cfg regs = static_cast<const ocsd_etmv4_cfg &>(config);
-    regs.reg_configr |= (1U << 4) | (1U << 11);
-    regs.reg_idr1 = (regs.reg_idr1 & ~0xFF0U) | 0x460U;
-    regs.reg_idr0 |= 0x800000U; // timestamp marker support
-    config = &regs;
-    CHECK(actual.setProtocolConfig(&config) == OCSD_OK);
-    EtmV4ITrcPacket packet;
-    packet.setType(ETM4_PKT_I_ASYNC);
-    actual.PacketDataIn(OCSD_OP_DATA, 0, &packet);
-    packet.initNextPacket(); packet.setType(ETM4_PKT_I_TRACE_INFO);
-    packet.setTraceInfo(0);
-    actual.PacketDataIn(OCSD_OP_DATA, 1, &packet);
-    packet.initNextPacket(); packet.setType(ETM4_PKT_I_CTXT);
-    packet.setContextInfo(true);
-    actual.PacketDataIn(OCSD_OP_DATA, 2, &packet);
-    packet.initNextPacket(); packet.setType(ETM4_PKT_I_TS_MARKER);
-    actual.PacketDataIn(OCSD_OP_DATA, 3, &packet);
-    packet.initNextPacket(); packet.setType(ETM4_PKT_I_TIMESTAMP);
-    packet.setTS(1234, 64); packet.setCycleCount(42);
-    actual.PacketDataIn(OCSD_OP_DATA, 4, &packet);
-    CHECK(actual.PacketDataIn(OCSD_OP_EOT, 4, 0) == OCSD_RESP_CONT);
-    unsigned copied = 0, original = 0;
-    for (size_t i = 0; i < sink.elements.size(); ++i) {
-        const OcsdTraceElement &elem = sink.elements[i];
-        if (elem.elem_type != OCSD_GEN_TRC_ELEM_TIMESTAMP) continue;
-        CHECK(elem.timestamp == 1234);
-        if (elem.timestamp_out_of_order) { ++copied; CHECK(!elem.has_cc); }
-        else { ++original; CHECK(elem.has_cc && elem.cycle_count == 42); }
+    for (unsigned trigger = 0; trigger < 2; ++trigger) {
+        Sink sink;
+        TrcPktDecodeEtmV4I actual;
+        actual.setComponentOpMode(ETM4_OPFLG_PKTDEC_CONTEXT_TS);
+        actual.setUsesMemAccess(false);
+        actual.setUsesIDecode(false);
+        actual.getTraceElemOutAttachPt()->attach(&sink);
+        EtmV4Config config;
+        ocsd_etmv4_cfg regs = static_cast<const ocsd_etmv4_cfg &>(config);
+        regs.reg_configr |= (1U << 4) | (1U << 11);
+        regs.reg_idr1 = (regs.reg_idr1 & ~0xFF0U) | 0x460U;
+        regs.reg_idr0 |= 0x800000U; // timestamp marker support
+        config = &regs;
+        CHECK(actual.setProtocolConfig(&config) == OCSD_OK);
+        EtmV4ITrcPacket packet;
+        packet.initStartState();
+        packet.setType(ETM4_PKT_I_ASYNC);
+        actual.PacketDataIn(OCSD_OP_DATA, 0, &packet);
+        packet.initNextPacket(); packet.setType(ETM4_PKT_I_TRACE_INFO);
+        packet.setTraceInfo(0);
+        actual.PacketDataIn(OCSD_OP_DATA, 1, &packet);
+        packet.initNextPacket(); packet.setType(triggers[trigger]);
+        if (triggers[trigger] == ETM4_PKT_I_CTXT)
+            packet.setContextInfo(true);
+        actual.PacketDataIn(OCSD_OP_DATA, 2, &packet);
+        packet.initNextPacket(); packet.setType(ETM4_PKT_I_TS_MARKER);
+        actual.PacketDataIn(OCSD_OP_DATA, 3, &packet);
+        packet.initNextPacket(); packet.setType(ETM4_PKT_I_TIMESTAMP);
+        packet.setTS(1234, 64); packet.setCycleCount(42);
+        actual.PacketDataIn(OCSD_OP_DATA, 4, &packet);
+        CHECK(actual.PacketDataIn(OCSD_OP_EOT, 4, 0) == OCSD_RESP_CONT);
+        unsigned copied = 0, original = 0;
+        for (size_t i = 0; i < sink.elements.size(); ++i) {
+            const OcsdTraceElement &elem = sink.elements[i];
+            if (elem.elem_type != OCSD_GEN_TRC_ELEM_TIMESTAMP) continue;
+            CHECK(elem.timestamp == 1234);
+            if (elem.timestamp_out_of_order) { ++copied; CHECK(!elem.has_cc && original == 0); }
+            else { ++original; CHECK(elem.has_cc && elem.cycle_count == 42); }
+        }
+        CHECK(copied == 1 && original == 1);
     }
-    CHECK(copied == 1 && original == 1);
     std::cout << "Context timestamp buffer checks passed\n";
 }
