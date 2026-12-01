@@ -2346,11 +2346,12 @@ ocsd_datapath_resp_t TrcPktDecodeEtmV4I::PacketDataIn(
         
         type = packet->getType();
 
-        // check for context packet to begin buffering
+        // check for context packet or discontinuity (Trace on) to begin buffering
         if (!m_context_ts_buffering && m_packet_buffer.empty())
         {
             switch (type)
             {
+            case ETM4_PKT_I_TRACE_ON:
             case ETM4_PKT_I_CTXT:
             case ETM4_PKT_I_ADDR_CTXT_L_32IS0:
             case ETM4_PKT_I_ADDR_CTXT_L_32IS1:
@@ -2383,7 +2384,10 @@ ocsd_datapath_resp_t TrcPktDecodeEtmV4I::PacketDataIn(
                 copy.packet.pkt_valid.bits.timestamp_copied = 1;
                 copy.packet.cycle_count = 0;
                 copy.packet.pkt_valid.bits.cc_valid = 0;
-                m_packet_buffer.insert(m_packet_buffer.begin() + 1, copy);
+
+                // we want the copy timestamp before the context packet, but after the trace on packet.
+                bool after_first = (m_packet_buffer.front().packet.getType() == ETM4_PKT_I_TRACE_ON);
+                m_packet_buffer.insert(m_packet_buffer.begin() + (after_first ? 1 : 0), copy);
                 m_context_ts_buffering = false;
             }
             // hit the set buffer limit - abandon buffering
