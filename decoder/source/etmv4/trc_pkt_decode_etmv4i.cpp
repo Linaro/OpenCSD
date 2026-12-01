@@ -1296,7 +1296,7 @@ ocsd_err_t TrcPktDecodeEtmV4I::discardElements()
         pElem = m_P0_stack.back();
         if (pElem->getP0Type() == P0_MARKER)
             err = processMarkerElem(pElem);
-        else if (pElem->getP0Type() == P0_MARKER)
+        else if (pElem->getP0Type() == P0_ITE)
             err = processITEElem(pElem);
         else
             err = processTS_CC_EventElem(pElem);

@@ -52,6 +52,7 @@ STANDARD_DECODE_TESTS = (
 )
 
 ETE_DECODE_TESTS = (
+    "ite_discard_test",
     "q_branch_outcome_test",
     "mispredict_ret_stack_test",
     "001-ack_test",
@@ -101,6 +102,7 @@ ETE_SRC_ADDR_N_TESTS = (
 )
 
 ETE_MULTI_SESSION_TESTS = (
+    "ite_discard_test",
     "mispredict_ret_stack_test",
     "src_addr_cmp_ret_test",
     "src_addr_eret_test",
