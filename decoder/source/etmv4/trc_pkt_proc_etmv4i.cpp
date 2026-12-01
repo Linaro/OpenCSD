@@ -594,6 +594,13 @@ void TrcPktProcEtmV4I::iPktException(const uint8_t lastByte)
             excep_type |= ((uint16_t)m_currPacketData[2] & 0x1F) << 5;
             m_fault_pending = (m_currPacketData[2] >> 5)  & 0x1;
         }
+        // A-profile IRQ permits PER alone (01), or target address plus PER (10).
+        // Do not interpret reserved values as an ordinary exception address.
+        if ((m_config.coreProfile() == profile_CortexA) &&
+            (excep_type == 0x0E) && ((addr_interp == 0) || (addr_interp == 3)))
+        {
+            throwBadSequenceError("Reserved address interpretation in A-profile IRQ exception packet");
+        }
         m_curr_packet.setExceptionInfo(excep_type,addr_interp,m_fault_pending, m_type);
         m_process_state = SEND_PKT;
 
