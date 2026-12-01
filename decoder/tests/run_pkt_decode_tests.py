@@ -24,6 +24,7 @@ from typing import Iterable, Sequence
 
 
 STANDARD_DECODE_TESTS = (
+    "q_branch_outcome_test",
     "mispredict_ret_stack_test",
     "a57_single_step",
     "armv8_1m_branches",
@@ -51,6 +52,7 @@ STANDARD_DECODE_TESTS = (
 )
 
 ETE_DECODE_TESTS = (
+    "q_branch_outcome_test",
     "mispredict_ret_stack_test",
     "001-ack_test",
     "002-ack_test_scr",

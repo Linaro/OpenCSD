@@ -1898,14 +1898,27 @@ ocsd_err_t TrcPktDecodeEtmV4I::processQElement()
         bool inCompleteRange = true;
         if (iCount && (addr_range.num_instr == (unsigned)iCount))
         {
-            if ((m_instr_info.instr_addr == QAddr.val) ||    // complete range
-                (isBranch)) // or ends on branch - only way we know if branch taken.
+            const ocsd_isa restartISA = calcISA(m_is_64bit, QAddr.isa);
+            const bool fallthrough = (m_instr_info.instr_addr == QAddr.val) &&
+                (m_instr_info.isa == restartISA);
+            bool executed = true;
+            bool knownPath = !isBranch && fallthrough;
+            if (m_instr_info.type == OCSD_INSTR_BR)
+            {
+                const bool taken = (m_instr_info.branch_addr == QAddr.val) &&
+                    (m_instr_info.next_isa == restartISA);
+                // Infer a conditional outcome only when exactly one destination matches.
+                // Equal destinations or an unresolved branch leave the Q path unknown.
+                knownPath = m_instr_info.is_conditional ? (taken != fallthrough) : taken;
+                executed = taken;
+            }
+            if (knownPath)
             {
                 // output a range and continue
                 inCompleteRange = false;
                 // update the range decoded address in the output packet.
                 addr_range.en_addr = m_instr_info.instr_addr;
-                setElemTraceRange(outElem(), addr_range, true, pQElem->getRootIndex());
+                setElemTraceRange(outElem(), addr_range, executed, pQElem->getRootIndex());
             }
         }
 
