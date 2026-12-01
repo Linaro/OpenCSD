@@ -1884,7 +1884,7 @@ ocsd_err_t TrcPktDecodeEtmV4I::processQElement()
             isBranch = (m_instr_info.type == OCSD_INSTR_BR) ||
                 (m_instr_info.type == OCSD_INSTR_BR_INDIRECT);
 
-            // on a branch no way of knowing if taken - bail out
+            // Stop at the first branch; the Q address can resolve a final branch.
             if (isBranch)
                 break;
         }
@@ -1898,14 +1898,35 @@ ocsd_err_t TrcPktDecodeEtmV4I::processQElement()
         bool inCompleteRange = true;
         if (iCount && (addr_range.num_instr == (unsigned)iCount))
         {
-            if ((m_instr_info.instr_addr == QAddr.val) ||    // complete range
-                (isBranch)) // or ends on branch - only way we know if branch taken.
+            const ocsd_isa restartISA = calcISA(m_is_64bit, QAddr.isa);
+            const bool fallthrough = (m_instr_info.instr_addr == QAddr.val) &&
+                (m_instr_info.isa == restartISA);
+            bool executed = true;
+            bool knownPath = !isBranch && fallthrough;
+            if (m_instr_info.type == OCSD_INSTR_BR)
+            {
+                const bool taken = (m_instr_info.branch_addr == QAddr.val) &&
+                    (m_instr_info.next_isa == restartISA);
+                // Infer a conditional outcome only when exactly one destination matches.
+                // Equal destinations or an unresolved branch leave the Q path unknown.
+                knownPath = m_instr_info.is_conditional ? (taken != fallthrough) : taken;
+                executed = taken;
+            }
+            else if (m_instr_info.type == OCSD_INSTR_BR_INDIRECT)
+            {
+                // Q supplies the continuation address for an implied indirect branch.
+                // Unconditional branches (including RET/ERET) are taken. A conditional
+                // branch can be inferred taken only if execution did not fall through.
+                knownPath = !m_instr_info.is_conditional || !fallthrough;
+                executed = true;
+            }
+            if (knownPath)
             {
                 // output a range and continue
                 inCompleteRange = false;
                 // update the range decoded address in the output packet.
                 addr_range.en_addr = m_instr_info.instr_addr;
-                setElemTraceRange(outElem(), addr_range, true, pQElem->getRootIndex());
+                setElemTraceRange(outElem(), addr_range, executed, pQElem->getRootIndex());
             }
         }
 
