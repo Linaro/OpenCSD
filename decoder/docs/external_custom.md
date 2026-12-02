@@ -139,6 +139,7 @@ This populates the custom configuration structure specific to the echo_test deco
         {
             trace_cfg_ext.cs_id = (uint32_t)test_trc_id_override;
         }
+        test_trc_id_override = trace_cfg_ext.cs_id;
 
         /* create an external decoder - no context needed as we have a single stream to a single handler. */
         return create_generic_decoder(dcd_tree_h, EXT_DCD_NAME, (void *)&trace_cfg_ext, 0);

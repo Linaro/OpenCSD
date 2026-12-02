@@ -117,6 +117,19 @@ This creates a decode tree that is usable in the majority of cases - that is for
 RAM via ETB or ETR. Additional flags are available if a TPIU is used that will indicate to the frame de-mux
 that additional frame synchronisation data is present.
 
+Formatter configuration flags are passed to `CreateDecodeTree()` or `ocsd_create_dcd_tree()` for frame-formatted input:
+
+| Flag | Effect |
+|:-----|:-------|
+| `OCSD_DFRMTR_HAS_FSYNCS` | Input contains frame syncs and is four-byte aligned. |
+| `OCSD_DFRMTR_HAS_HSYNCS` | Input contains half syncs and is two-byte aligned. |
+| `OCSD_DFRMTR_FRAME_MEM_ALIGN` | Input contains memory-aligned 16-byte frames without syncs. |
+| `OCSD_DFRMTR_PACKED_RAW_OUT` | Send packed frame bytes to an attached raw frame monitor. |
+| `OCSD_DFRMTR_UNPACKED_RAW_OUT` | Send unpacked bytes by Trace ID to an attached raw frame monitor. |
+| `OCSD_DFRMTR_RESET_ON_4X_FSYNC` | Reset downstream decoders on four consecutive, frame-aligned frame syncs. |
+
+`OCSD_DFRMTR_VALID_MASK` is the mask of accepted formatter bits; `OCSD_DFRMTR_FRAME_SIZE` is the frame size in bytes, not a configuration flag.
+
 In limited cases where the hardware has a single trace source, or only a single source is being used, then
 it is possible to switch off the hardware frame formatter in the ETB/ETR/TPIU. In this case @ref OCSD_TRC_SRC_SINGLE
  (from enum @ref ocsd_dcd_tree_src_t) may be defined as the first parameter to the function.
@@ -139,6 +152,8 @@ error, or other error messages, out to screen or logging file. Errors can be fil
 defined by @ref ocsd_err_severity_t.
 
 The DecodeTree can use a default error logger from the library - with a message logger that will output to `stderr`.
+
+For C API message logger configuration, `C_API_MSGLOGOUT_FLG_NONE` disables destinations; combine `C_API_MSGLOGOUT_FLG_FILE`, `C_API_MSGLOGOUT_FLG_STDERR`, and `C_API_MSGLOGOUT_FLG_STDOUT` to select them. `C_API_MSGLOGOUT_MASK` is the mask of valid destination bits.
 
 Client applications can create and adjust the configuration of this error logger and message logger by getting and intialising
  the logger.
@@ -246,7 +261,7 @@ Once this structure is filled in then the decoder can be configured in the decod
 	EtmV4Config configObj(&config);		// initialise decoder config class
 	std::string decoderName(OCSD_BUILTIN_DCD_ETMV4I);  // use built in ETMv4 instruction decoder.
 	int decoderCreateFlags = OCSD_CREATE_FLG_FULL_DECODER; // decoder type to create - OCSD_CREATE_FLG_PACKET_PROC for packet processor only
-	ocsd_err_t err = pDecodeTree->createDecoder(decoderName, decoderCreateFlags,&configObj);
+	ocsd_err_t err = pTree->createDecoder(decoderName, decoderCreateFlags, &configObj);
 ~~~
 
 This code creates a full trace decoder for an ETMv4 source, which consists of a packet processor and packet decoder pair. The decoder is automatically associated with the
@@ -268,10 +283,10 @@ The C-API uses the call ocsd_dt_create_decoder() with the same configuration str
 	// code to fill in config from programmed registers and id registers
 	// ...
 
-	const char * decoderName = OCSD_BUILTIN_DCD_ETMV4I);  // use built in ETMv4 instruction decoder.
+	const char *decoderName = OCSD_BUILTIN_DCD_ETMV4I;  // use built in ETMv4 instruction decoder.
 	int decoderCreateFlags = OCSD_CREATE_FLG_FULL_DECODER; // decoder type to create - OCSD_CREATE_FLG_PACKET_PROC for packet processor only
-	void *p_context =  // <some_client_context>
-	ocsd_err_t err = ocsd_dt_create_decoder(dcdtree_handle,decoderName,decoderCreateFlags,(void *)&config,p_context);
+	unsigned char CSID; // receives the configured CoreSight trace ID
+	ocsd_err_t err = ocsd_dt_create_decoder(dcdtree_handle, decoderName, decoderCreateFlags, &config, &CSID);
 ~~~
 
 The configuration must be completed for each trace source in the decode tree which requires decoding.
@@ -292,6 +307,14 @@ _**General API Flags**_
 
 There are a number of additional flags that can be set on `decoderCreateFlags` when creating a decoder.
 
+- `OCSD_CREATE_FLG_PACKET_PROC` : Create a packet processor only.
+- `OCSD_CREATE_FLG_FULL_DECODER` : Create a packet processor and packet decoder.
+- `OCSD_CREATE_FLG_INST_ID` : Include the instance ID in the decoder name. The decode tree sets this automatically for frame-formatted input.
+- `OCSD_OPFLG_PKTPROC_NOFWD_BAD_PKTS` : Do not forward bad packets along the data path.
+- `OCSD_OPFLG_PKTPROC_NOMON_BAD_PKTS` : Do not send bad packets to packet monitors.
+- `OCSD_OPFLG_PKTPROC_ERR_BAD_PKTS` : Treat bad packets as errors and halt packet processing.
+- `OCSD_OPFLG_PKTPROC_UNSYNC_ON_BAD_PKTS` : Leave the packet processor unsynchronised until the next sync point after a bad packet.
+- `OCSD_OPFLG_PKTDEC_ERROR_BAD_PKTS` : Report bad packets entering the packet decoder as errors instead of warnings.
 - `OCSD_OPFLG_PKTDEC_HALT_BAD_PKTS`   : Halt decoder on bad packets. Default behaviour is to try to re-sync and recover.
 
 There are consistency checks to attempt to spot mismatches between the supplied program image from the client and the trace data.
@@ -301,14 +324,19 @@ An incorrect program image can result in N atoms (not take branch) associated wi
 									    (note: restricted to direct branches as some ETM ip incorrectly traces branches to next instruction as N rather then E).
 - `OCSD_OPFLG_STRICT_N_UNCOND_BR_CHK` : Check for N atoms on any unconditional branches. Use for known correct IP.
 - `OCSD_OPFLG_CHK_RANGE_CONTINUE`     : Check the start address of the range after a not taken branch is contiguous from the previous range.
-- `OCSD_OPFLG_N_UNCOND_NO_THUMB`      : Suppress N unconditional checks for Thumb code. This prevents false positives in IT blocks which mark subsequent instrutions
+- `OCSD_OPFLG_N_UNCOND_CHK_NO_THUMB`  : Suppress N unconditional checks for Thumb code. This prevents false positives in IT blocks which mark subsequent instrutions
                                         conditional. The decoder does attempt to track whne in IT block and mark instructions as conditional, but it has no 
 										way of detecting when a return from exception drops into the middle of an IT block.
+
+`OCSD_OPFLG_PKTPROC_COMMON` and `OCSD_OPFLG_PKTDEC_COMMON` group the corresponding flags above. `OCSD_OPFLG_COMP_MODE_MASK` selects protocol-specific flag bits; these masks are not independent options.
 
 Each of these options will result in a decoder reset and resync - there will be an output of `OCSD_GEN_TRC_ELEM_NO_SYNC` with a reason of `UNSYNC_BAD_IMAGE`.
 
 _**Decoder Specific Flags**_
 
+`ETE_ETM4_OPFLG_MASK` groups the ETMv4/ETE options below; it is a mask, not an independent option.
+
+- `ETMV3_OPFLG_UNFORMATTED_SOURCE` : Marks a bypassed formatter ETMv3 stream. The current packet processor reports such a stream as unsupported when it encounters the bypass end marker.
 -  `ETM4_OPFLG_PKTDEC_AA64_OPCODE_CHK` :
 	
 This is is for ETMv4 / ETE decode that adds in checks on AA64 opcodes for validity.
@@ -415,7 +443,7 @@ types to be managed by a memory access mapper:-
 		// ...
 		ocsd_err_t addBufferMemAcc(const ocsd_vaddr_t address, const ocsd_mem_space_acc_t mem_space, const uint8_t *p_mem_buffer, const uint32_t mem_length);
 		ocsd_err_t addBinFileMemAcc(const ocsd_vaddr_t address, const ocsd_mem_space_acc_t mem_space, const std::string &filepath);
-		ocsd_err_t addBinFileRegionMemAcc(const ocsd_file_mem_region_t *region_array, const int num_regions, const ocsd_mem_space_acc_t mem_space, const std::string &filepath);     */
+		ocsd_err_t addBinFileRegionMemAcc(const ocsd_file_mem_region_t *region_array, const int num_regions, const ocsd_mem_space_acc_t mem_space, const std::string &filepath);
 		ocsd_err_t addCallbackMemAcc(const ocsd_vaddr_t st_address, const ocsd_vaddr_t en_address, const ocsd_mem_space_acc_t mem_space, Fn_MemAcc_CB p_cb_func, const void *p_context);
 		// ...
 	}
@@ -468,8 +496,8 @@ When full decode is chosen then all output is via the generic packet interface:
 
 		virtual ocsd_datapath_resp_t TraceElemIn(const ocsd_trc_index_t index_sop,
                                               const uint8_t trc_chan_id,
-                                              const OcsdTraceElement &el);
-    }
+                                              const OcsdTraceElement &el) = 0;
+    };
 ~~~
 
 The client application registers a callback class or function with this signature.
@@ -491,7 +519,7 @@ The client callback provides a ocsd_datapath_resp_t response code to indicate to
 
 	///...
 
-	pTree->setGenTraceElemOutI(genElemPrinter);
+	pTree->setGenTraceElemOutI(&genElemPrinter);
 
 ~~~
 
