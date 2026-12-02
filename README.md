@@ -27,7 +27,7 @@ Releases will appear on the master branch in the git repository with an appropri
 CoreSight Trace Component Support.
 ----------------------------------
 
-_Current Version 1.8.4_
+_Current Version 1.9.0-rc3_
 
 ### Current support:
 
@@ -304,10 +304,8 @@ Version and Modification Information
     - __Update__: Decode debug options to control potential runaway debug when incorrect memory images input
                   to decoder.
                   
-                   - aarch64 instruction check for invalid instruction opcode. (any opcode with 0x0000 as top
-                      16 bits).
-                      
-                   - optional instruction range maximum run limit. Set by environment variable.
+        - aarch64 instruction check for invalid instruction opcode. (any opcode with 0x0000 as top 16 bits).                     
+        - optional instruction range maximum run limit. Set by environment variable.
                    
     - __Update__: Remove VS2015 support.
     - __Bugfix__: Memory spaces: ensure that decoder memory requests are correctly labelled with Realm and
@@ -337,10 +335,10 @@ Version and Modification Information
 
 - _Version 1.5.4_:
     - __Update__: Add operation flags to allow clients to enable additional checking modes.
-                  Checks for inconsistencies in program image and incoming trace. Adds operational flags:
-                    - `OCSD_OPFLG_N_UNCOND_DIR_BR_CHK` - check for N atom on unconditional direct branches.
-                    - `OCSD_OPFLG_STRICT_N_UNCOND_BR_CHK` - check for N atom on all unconditional branches.
-                    - `OCSD_OPFLG_CHK_RANGE_CONTINUE` - Inconsistent range continuity on not taken branches.
+                  Checks for inconsistencies in program image and incoming trace. Adds operational flags:-
+       - `OCSD_OPFLG_N_UNCOND_DIR_BR_CHK` - check for N atom on unconditional direct branches.
+       - `OCSD_OPFLG_STRICT_N_UNCOND_BR_CHK` - check for N atom on all unconditional branches.
+       - `OCSD_OPFLG_CHK_RANGE_CONTINUE` - Inconsistent range continuity on not taken branches.
     - __Update__: Add operational flag `ETM4_OPFLG_PKTDEC_AA64_OPCODE_CHK` to enable aa64 opcode checks.
 
 - _Version 1.5.5_:
@@ -406,6 +404,33 @@ Version and Modification Information
 - _Version 1.8.4_:
     - __Update__: build: Add itm headers to installation. (github #94)
     - __Bugfix__: opencsd: etm4: Fix handling of invalid TRACE_INFO packet. (github #93)
+
+- _Version 1.9.0-rc3_:
+    - __Update__: opencsd: etm4: ete: Add "context_ts" optional decoder mode, which will lookahead       
+                  after context packets or trace on packets for the first timestamp. This will then
+                  emit a copy immediately before the context packet or after trace on packet.
+                  For clients (linux `perf`) that require timestamps to correctly determine the code
+                  image to provide on a memory access request. Out of order timestamps are marked as
+                  copies and lookahead buffer depth may be adjusted by environment var.
+    - __Update__: opencsd: memaccess: The decoder caches code image memory lookups to improve efficiency.
+                  These caches are invalidated on context packet. Add in client invalidation for cases 
+                  were memory image might change without context (e.g. instruction poking for JIT code)
+    - __Bugfix__: opencsd: ete: ITE instrumention support now enabled according to TRCIDR0 rather than       
+                  ETE version.
+    - __Bugfix__: Multiple corner cases in instruction detection and trace sequencing fixed:- 
+    
+        - Some instructions incorrectly not marked as conditional when cond flags set (LE, LETP, WLS, CMPBR).
+        - Q element fallthrough on conditional branch not taken mis-attributed as taken.
+        - IS1 target followed by 32-bit context loses thumb indicator.
+        - Mispredicted branch pushes return stack according to corrected atom rather than original value.
+        - Source address on ERET fails to output exception return element.
+        - Source address element missing use of return stack in some cases.
+        - ITE, events and timestamps could be skopped due to discard or end of trace processing.
+        - Invalid IRQ values permitted.
+       
+    - __Bugfix__: opencsd: etm4: Fix initialisation error in instruction decoder. (github #95) 
+    - __Bugfix__: opencsd: etm4: Fix memory issue on error flow in atom resolution. (github #96)
+
 
 
 Licence Information
