@@ -24,6 +24,7 @@ from typing import Iterable, Sequence
 
 
 STANDARD_DECODE_TESTS = (
+    "instr_info_init_test",
     "irq_addr_interp_test",
     "eot_pending_event_test",
     "q_branch_outcome_test",
@@ -54,6 +55,7 @@ STANDARD_DECODE_TESTS = (
 )
 
 ETE_DECODE_TESTS = (
+    "instr_info_init_test",
     "irq_addr_interp_test",
     "eot_pending_event_test",
     "ite_discard_test",
@@ -106,6 +108,7 @@ ETE_SRC_ADDR_N_TESTS = (
 )
 
 ETE_MULTI_SESSION_TESTS = (
+    "instr_info_init_test",
     "irq_addr_interp_test",
     "eot_pending_event_test",
     "ite_discard_test",
