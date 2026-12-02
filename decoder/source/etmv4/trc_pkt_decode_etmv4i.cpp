@@ -302,6 +302,11 @@ void TrcPktDecodeEtmV4I::initDecoder()
     m_cond_key_max_incr = 0;
 #endif
 
+    // initialize instruction decode state before reset
+    m_instr_info = {};
+    m_instr_info.pe_type.arch = ARCH_UNKNOWN;
+    m_instr_info.pe_type.profile = profile_Unknown;
+
     // reset decoder state to unsynced
     m_unsync_eot_info = UNSYNC_INIT_DECODER;
     resetDecoder();
@@ -326,6 +331,10 @@ void TrcPktDecodeEtmV4I::resetDecoder()
     clearElemRes();
     m_permit_ts = (m_config == 0) || !m_config->hasTSMarker();
     nextRangeCheckClear();
+    m_instr_info.isa = ocsd_isa_unknown;
+    m_instr_info.next_isa = ocsd_isa_unknown;
+    m_instr_info.instr_addr = 0;
+    clearThumbITBlockConditions();
 
     // elements associated with data trace
 #ifdef DATA_TRACE_SUPPORTED
