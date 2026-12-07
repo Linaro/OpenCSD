@@ -916,7 +916,7 @@ ocsd_err_t TrcPktDecodeEtmV4I::commitElements()
                         if (m_elem_res.P0_commit)
                             m_elem_res.P0_commit--; // mark committed 
                     }
-                    if (!pAtomElem->isEmpty())
+                    if (!err && !pAtomElem->isEmpty())
                         bPopElem = false;   // don't remove if still atoms to process.
                 }
                 }
@@ -983,7 +983,7 @@ ocsd_err_t TrcPktDecodeEtmV4I::commitElements()
                 break;
             }
 
-            if(bPopElem)
+            if (!err && bPopElem)
                 m_P0_stack.delete_back();  // remove element from stack;
         }
         else
@@ -994,7 +994,8 @@ ocsd_err_t TrcPktDecodeEtmV4I::commitElements()
     }
 
     // reduce the spec depth by number of comitted elements
-    m_curr_spec_depth -= (num_commit_req-m_elem_res.P0_commit);
+    if (m_curr_state != NO_SYNC)
+        m_curr_spec_depth -= (num_commit_req-m_elem_res.P0_commit);
     return err;
 }
 
