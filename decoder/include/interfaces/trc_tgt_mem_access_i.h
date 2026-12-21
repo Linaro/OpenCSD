@@ -35,6 +35,14 @@
 #ifndef ARM_TRC_TGT_MEM_ACCESS_I_H_INCLUDED
 #define ARM_TRC_TGT_MEM_ACCESS_I_H_INCLUDED
 
+/** A64 instruction walk from an address to the next waypoint. */
+typedef struct _instr_walk {
+    ocsd_vaddr_t st_addr;   //!< start address.
+    uint32_t opcode;        //!< opcode of the waypoint.
+    uint16_t num_instr;     //!< instructions walked, including the waypoint. 0 if not known.
+    uint8_t trcID;          //!< trace ID of the source.
+} instr_walk_t;
+
 /*!
  * @class ITargetMemAccess   
  * 
@@ -91,6 +99,19 @@ public:
      * @param cs_trace_id : protocol source trace ID.
      */
     virtual void InvalidateMemAccCache(const uint8_t cs_trace_id) = 0;
+
+    /*!
+     * Get the cache entry for the instruction walk that starts at an address. An unused entry
+     * has num_instr 0, and is for the caller to fill in.
+     *
+     * Entries are invalidated with the cached memory.
+     *
+     * @param address : Start address of the walk.
+     * @param cs_trace_id : protocol source trace ID.
+     *
+     * @return instr_walk_t * : cache entry, valid until the next call. 0 if not caching.
+     */
+    virtual instr_walk_t *GetCachedWalk(const ocsd_vaddr_t /*address*/, const uint8_t /*cs_trace_id*/) { return 0; }
 };
 
 

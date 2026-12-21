@@ -97,6 +97,7 @@ ocsd_err_t TrcMemAccCache::createCaches()
 
 void TrcMemAccCache::destroyCaches()
 {
+    memset(m_walks, 0, sizeof(m_walks));
     if (m_mru) {
         for (int i = 0; i < m_mru_num_pages; i++)
             delete[] m_mru[i].data;
@@ -389,6 +390,7 @@ ocsd_err_t TrcMemAccCache::readBytesFromCache(TrcMemAccessorBase *p_accessor, co
 
 void TrcMemAccCache::invalidateAll()
 {
+    memset(m_walks, 0, sizeof(m_walks));
 #ifdef LOG_CACHE_OPS
     std::ostringstream oss;
     oss << "TrcMemAccCache:: ALI-invalidate All\n";
@@ -402,6 +404,7 @@ void TrcMemAccCache::invalidateAll()
 
 void TrcMemAccCache::invalidateByTraceID(int8_t trcID)
 {
+    memset(m_walks, 0, sizeof(m_walks));
 #ifdef LOG_CACHE_OPS
     std::ostringstream oss;
     oss << "TrcMemAccCache:: ALI-invalidate by ID request {CSID: " << std::hex << (int)trcID << "}\n";

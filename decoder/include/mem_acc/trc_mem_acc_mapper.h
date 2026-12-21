@@ -66,6 +66,11 @@ public:
 
     virtual void InvalidateMemAccCache(const uint8_t cs_trace_id);
 
+    virtual instr_walk_t *GetCachedWalk(const ocsd_vaddr_t address, const uint8_t cs_trace_id)
+    {
+        return m_cache.enabled() ? m_cache.getWalk(address, cs_trace_id) : 0;
+    }
+
 // mapper memory area configuration interface
 
     // add an accessor to this map
