@@ -1017,6 +1017,22 @@ def run_ete_suite(
         if run_command(f"Testing with -multi_session {test_dir}...", cmd, tests_dir, env) != 0:
             failures.append(f"ete:{test_dir}_multi_sess")
 
+    env_range = dict(env)
+    env_range["OPENCSD_INSTR_RANGE_LIMIT"] = "30"
+    log_name = out_dir / "ete_ip_rangelimit.ppl"
+    cmd = [
+        trc_pkt_lister,
+        "-ss_dir",
+        str(snapshot_dir / "ete_ip"),
+        *lister_args,
+        "-decode",
+        "-no_time_print",
+        "-logfilename",
+        str(log_name),
+    ]
+    if run_command("Testing ete_ip with run limit on...", cmd, tests_dir, env_range) != 0:
+        failures.append("ete:ete_ip_rangelimit")
+
 
 def parse_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     parser = argparse.ArgumentParser(
