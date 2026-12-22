@@ -1743,7 +1743,7 @@ ocsd_err_t TrcPktDecodeEtmV4I::processException()
                 }
                 else
                 {
-                    LogError(ocsdError(OCSD_ERR_SEV_ERROR, err, excep_pkt_index, m_CSID, "Error processing exception packet."));
+                    err = handlePacketSeqErr(err, excep_pkt_index, "Error processing exception packet.");
                 }
                 return err;
             }
