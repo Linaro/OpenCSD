@@ -971,7 +971,8 @@ ocsd_err_t TrcPktDecodeEtmV4I::commitElements()
             case P0_EXCEP:               
                 nextRangeCheckClear();
                 err = processException();  // output trace + exception elements.
-                m_elem_res.P0_commit--;
+                if (m_elem_res.P0_commit)
+                    m_elem_res.P0_commit--;
                 break;
 
             case P0_EXCEP_RET:

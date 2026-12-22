@@ -92,6 +92,7 @@ ETE_DECODE_TESTS = (
     "002-ack_test_scr",
     "ete-bc-instr",
     "ete_ip",
+    "ete_ip_excep_noaddr",
     "ete-ite-instr",
     "ete_mem",
     "ete_spec_1",
