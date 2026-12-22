@@ -2149,11 +2149,27 @@ ocsd_err_t TrcPktDecodeEtmV4I::traceInstrToWP(instr_range_t &range, WP_res_t &WP
     uint32_t opcode;
     uint32_t bytesReq;
     ocsd_err_t err = OCSD_OK;
+    instr_walk_t *walk = 0;
 
     range.st_addr = range.en_addr = m_instr_info.instr_addr;
     range.num_instr = 0;
 
     WPRes = WP_NOT_FOUND;
+
+    // A64 instructions are all 4 bytes: a cached walk leads straight to the waypoint.
+    if (!traceToAddrNext && !m_num_instr_range_limit && (m_instr_info.isa == ocsd_isa_aarch64))
+        walk = getCachedWalk(m_instr_info.instr_addr);
+    if (walk && walk->num_instr)
+    {
+        range.num_instr = walk->num_instr;
+        m_instr_info.instr_addr += (ocsd_vaddr_t)(walk->num_instr - 1) * 4;
+        m_instr_info.opcode = walk->opcode;
+        err = instrDecode(&m_instr_info);
+        m_instr_info.instr_addr += 4;
+        range.en_addr = m_instr_info.instr_addr;
+        WPRes = WP_FOUND;
+        return err;
+    }
 
     while(WPRes == WP_NOT_FOUND)
     {
@@ -2205,6 +2221,12 @@ ocsd_err_t TrcPktDecodeEtmV4I::traceInstrToWP(instr_range_t &range, WP_res_t &WP
             }
         }
     }
+    if (walk && (WPRes == WP_FOUND) && (range.num_instr <= UINT16_MAX))
+    {
+        walk->num_instr = (uint16_t)range.num_instr;
+        walk->opcode = m_instr_info.opcode;
+    }
+
     // update the range decoded address in the output packet.
     range.en_addr = m_instr_info.instr_addr;
     return err;

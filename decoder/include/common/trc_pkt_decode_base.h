@@ -99,6 +99,7 @@ protected:
     /* target access */
     ocsd_err_t accessMemory(const ocsd_vaddr_t address, const ocsd_mem_space_acc_t mem_space, uint32_t *num_bytes, uint8_t *p_buffer);
     ocsd_err_t invalidateMemAccCache();
+    instr_walk_t *getCachedWalk(const ocsd_vaddr_t address);
 
     /* instruction decode */
     ocsd_err_t instrDecode(ocsd_instr_info *instr_info);
@@ -189,6 +190,11 @@ inline ocsd_err_t TrcPktDecodeI::invalidateMemAccCache()
         return OCSD_ERR_DCD_INTERFACE_UNUSED;
     m_mem_access.first()->InvalidateMemAccCache(getCoreSightTraceID());
     return OCSD_OK;
+}
+
+inline instr_walk_t *TrcPktDecodeI::getCachedWalk(const ocsd_vaddr_t address)
+{
+    return m_uses_memaccess ? m_mem_access.first()->GetCachedWalk(address, getCoreSightTraceID()) : 0;
 }
 
 /**********************************************************************/

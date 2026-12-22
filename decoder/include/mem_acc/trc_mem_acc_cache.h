@@ -37,6 +37,7 @@
 
 #include <string>
 #include "opencsd/ocsd_if_types.h"
+#include "interfaces/trc_tgt_mem_access_i.h"
 
 #define MEM_ACC_CACHE_DEFAULT_PAGE_SIZE 2048
 #define MEM_ACC_CACHE_DEFAULT_MRU_SIZE 16
@@ -44,6 +45,7 @@
 #define MEM_ACC_CACHE_MRU_SIZE_MAX 256
 #define MEM_ACC_CACHE_PAGE_SIZE_MIN 64
 #define MEM_ACC_CACHE_MRU_SIZE_MIN 4
+#define MEM_ACC_CACHE_NUM_WALKS 1024
 
 #define OCSD_ENV_MEMACC_CACHE_OFF "OPENCSD_MEMACC_CACHE_OFF"
 #define OCSD_ENV_MEMACC_CACHE_PG_SIZE "OPENCSD_MEMACC_CACHE_PAGE_SIZE"
@@ -73,6 +75,9 @@ typedef struct cache_block {
  * switch appears on the core. This means that we do not account for memory spaces in the cache pages as
  * these only change via a context switch.
  * 
+ * Also caches the instruction walks of the ETMv4 / ETE decoders, so that they don't read and decode
+ * the same instructions again. These are invalidated for all IDs at once.
+ *
  * Memory space is used on cache miss if reading data from the underlying accessor (file / callback).
  */
 class TrcMemAccCache
@@ -100,6 +105,9 @@ public:
     /** read bytes from cache if possible - load new page if needed from underlying accessor, bail out if data not available */
     ocsd_err_t readBytesFromCache(TrcMemAccessorBase *p_accessor, const ocsd_vaddr_t address, const ocsd_mem_space_acc_t mem_space, const uint8_t trcID, uint32_t *numBytes, uint8_t *byteBuffer);
 
+    /** get the entry for the instruction walk from address, cleared if it is not in the cache */
+    instr_walk_t *getWalk(const ocsd_vaddr_t address, const uint8_t trcID);
+
     void setErrorLog(ITraceErrorLog *log);
     void logAndClearCounts();
 
@@ -122,6 +130,8 @@ private:
     uint16_t m_mru_page_size;   // page size
     int m_mru_num_pages;        // number of pages  
     uint32_t m_mru_sequence;    // allocation & use sequence number
+
+    instr_walk_t m_walks[MEM_ACC_CACHE_NUM_WALKS] = {}; // instruction walks, direct mapped by address
 
     bool m_bCacheEnabled = false;
 
@@ -184,6 +194,15 @@ inline bool TrcMemAccCache::blockInCache(const ocsd_vaddr_t address, const uint3
             m_mru_idx = 0;
     }
     return false;
+}
+
+inline instr_walk_t *TrcMemAccCache::getWalk(const ocsd_vaddr_t address, const uint8_t trcID)
+{
+    instr_walk_t *walk = &m_walks[(address >> 2) % MEM_ACC_CACHE_NUM_WALKS];
+
+    if ((walk->st_addr != address) || (walk->trcID != trcID))
+        *walk = { address, 0, 0, trcID };
+    return walk;
 }
 
 // zero out page parameters rendering it empty
