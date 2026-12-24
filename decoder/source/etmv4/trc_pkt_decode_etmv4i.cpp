@@ -1003,8 +1003,10 @@ ocsd_err_t TrcPktDecodeEtmV4I::commitElements()
             case P0_Q:
                 nextRangeCheckClear();
                 err = processQElement();
-                m_elem_res.P0_commit--;
-				break;
+                bPopElem = false;   // processQElement() already popped the Q element(s)
+                if (!err)
+                    m_elem_res.P0_commit--;
+                break;
 
             case P0_TRANS_START:
                 if (m_config->commTransP0())
@@ -1818,7 +1820,7 @@ ocsd_err_t TrcPktDecodeEtmV4I::processQElement()
     etmv4_addr_val_t QAddr; // address where trace restarts 
     int iCount = 0;
 
-    pQElem = dynamic_cast<TrcStackQElem *>(m_P0_stack.back());  // get the exception element
+    pQElem = dynamic_cast<TrcStackQElem *>(m_P0_stack.back());  // get the Q element
     m_P0_stack.pop_back(); // remove the Q element.
 
     if (!pQElem->hasAddr())  // no address - it must be next on the stack....
@@ -1827,32 +1829,37 @@ ocsd_err_t TrcPktDecodeEtmV4I::processQElement()
         TrcStackElemCtxt *pCtxtElem = 0;
         TrcStackElem *pElem = 0;
 
-        pElem = m_P0_stack.back();  // look at next element.
-        if (pElem->getP0Type() == P0_CTXT)
+        if (m_P0_stack.size() > 0)
         {
-            pCtxtElem = dynamic_cast<TrcStackElemCtxt *>(pElem);
-            m_P0_stack.pop_back(); // remove the context element
-            pElem = m_P0_stack.back();  // next one should be an address element
+            pElem = m_P0_stack.back();  // look at next element.
+            if (pElem->getP0Type() == P0_CTXT)
+            {
+                pCtxtElem = dynamic_cast<TrcStackElemCtxt *>(pElem);
+                m_P0_stack.pop_back(); // remove the context element
+                pElem = (m_P0_stack.size() > 0) ? m_P0_stack.back() : 0;  // next one should be an address element
+            }
         }
 
-        if (pElem->getP0Type() != P0_ADDR)
+        if (!pElem || (pElem->getP0Type() != P0_ADDR))
         {
             // no following address element - indicate processing error.
-            err = OCSD_ERR_BAD_PACKET_SEQ;
-            LogError(ocsdError(OCSD_ERR_SEV_ERROR, err, pQElem->getRootIndex(), m_CSID, "Address missing in Q packet."));
+            const ocsd_trc_index_t q_idx = pQElem->getRootIndex();
             m_P0_stack.delete_popped();
-            return err;
+            return handlePacketSeqErr(OCSD_ERR_BAD_PACKET_SEQ, q_idx, "Address missing in Q packet.");
         }
         pAddressElem = dynamic_cast<TrcStackElemAddr *>(pElem);
         QAddr = pAddressElem->getAddr();
         m_P0_stack.pop_back();  // remove the address element
-        m_P0_stack.delete_popped(); // clear used elements
 
         // return the context element for processing next time.
         if (pCtxtElem)
         {
             // need a new copy at the back - old one will be deleted as popped.
-            m_P0_stack.createContextElem(pCtxtElem->getRootPkt(), pCtxtElem->getRootIndex(), pCtxtElem->getContext(),true);
+            if (m_P0_stack.createContextElem(pCtxtElem->getRootPkt(), pCtxtElem->getRootIndex(), pCtxtElem->getContext(), true) == 0)
+            {
+                m_P0_stack.delete_popped();
+                return OCSD_ERR_MEM;
+            }
         }
     }
     else
@@ -1865,7 +1872,10 @@ ocsd_err_t TrcPktDecodeEtmV4I::processQElement()
 
     // need to output something - set up an element
     if ((err = m_out_elem.addElem(pQElem->getRootIndex())))
+    {
+        m_P0_stack.delete_popped();
         return err;
+    }
 
     instr_range_t addr_range;
     addr_range.st_addr = addr_range.en_addr = m_instr_info.instr_addr;
